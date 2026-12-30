@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ล่ามพกพา</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#fff;--ink:#14213d;--them:#ffe8a3;--me:#dceeff;--btn:#14213d;--on:#fff;--rec:#d7263d;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1626;--ink:#eef2fb;--them:#4a3c0c;--me:#163a5c;--btn:#eef2fb;--on:#0f1626}}
+*{box-sizing:border-box;margin:0}
+body{font-family:'IBM Plex Sans Thai',sans-serif;background:var(--bg);color:var(--ink);height:100dvh;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+section{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;padding:12px}
+#them{background:var(--them)}#me{background:var(--me)}
+.flip{transform:rotate(180deg)}
+.out{flex:1;overflow:auto;font-size:1.8rem;line-height:1.4}
+.out small{display:block;font-size:1rem;opacity:.75}
+button,input,select{font:inherit;color:inherit;border:1px solid;border-radius:10px;background:transparent;padding:8px 12px}
+.mic{background:var(--btn);color:var(--on);font-size:1.4rem;font-weight:600;padding:18px;border-radius:99px}
+.mic.on{background:var(--rec);color:#fff}
+nav,form{display:flex;gap:6px;padding:6px 12px;align-items:center}
+nav button{flex:1}nav button[aria-pressed=true]{background:var(--btn);color:var(--on)}
+input{flex:1;min-width:0}
+#status{text-align:center;min-height:1.5em;font-size:.9rem}
+</style>
+</head>
+<body>
+<section id="them"><div class="out" aria-live="polite"></div><button class="mic"></button></section>
+<nav>
+  <button data-l="en">อังกฤษ</button><button data-l="zh">จีน</button><button data-l="ja">ญี่ปุ่น</button>
+  <button id="flip" aria-pressed="false">กลับจอ</button><button id="replay">ฟังซ้ำ</button>
+</nav>
+<div id="status" role="status"></div>
+<section id="me"><div class="out" aria-live="polite">กดปุ่มแล้วพูดได้เลย</div><button class="mic"></button></section>
+<form><input id="text" placeholder="หรือพิมพ์ภาษาไทย" maxlength="1000"><button>แปล</button></form>
+<script>
+const L={th:{code:'th-TH',mic:'🎤 พูดภาษาไทย'},en:{code:'en-US',mic:'🎤 Speak English'},
+  zh:{code:'zh-CN',mic:'🎤 请说中文'},ja:{code:'ja-JP',mic:'🎤 日本語で話す'}};
+const $=s=>document.querySelector(s);
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+const meMic=$('#me .mic'),themMic=$('#them .mic');
+let other='en',rec=null,last=null,pin='';
+try{other=localStorage.lang||'en';pin=localStorage.pin||''}catch{}
+
+function setLang(l){
+  other=l;try{localStorage.lang=l}catch{}
+  document.querySelectorAll('[data-l]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.l===l));
+  themMic.textContent=L[l].mic;meMic.textContent=L.th.mic;
+  $('#them .out').textContent='';
+}
+function speak(){
+  if(!last)return;
+  speechSynthesis.cancel();
+  const u=new SpeechSynthesisUtterance(last.text);u.lang=L[last.lang].code;
+  speechSynthesis.speak(u);
+}
+function show(sel,main,sub){
+  const el=$(sel+' .out'),s=document.createElement('small');
+  el.textContent=main;s.textContent=sub;el.append(s);
+}
+async function translate(text,from){
+  const to=from==='th'?other:'th';
+  if(!pin){pin=prompt('ใส่รหัสใช้งาน')||'';}
+  $('#status').textContent='กำลังแปล…';
+  try{
+    const r=await fetch('/api/translate',{method:'POST',headers:{'content-type':'application/json','x-app-pin':encodeURIComponent(pin)},body:JSON.stringify({text,from,to})});
+    const d=await r.json();
+    if(r.status===401){pin='';try{localStorage.removeItem('pin')}catch{}}
+    if(!r.ok)throw new Error(d.error);
+    try{localStorage.pin=pin}catch{}
+    show(from==='th'?'#them':'#me',d.translation,text);
+    show(from==='th'?'#me':'#them',text,'');
+    last={text:d.translation,lang:to};speak();
+    $('#status').textContent='';
+  }catch(e){$('#status').textContent=e.message||'เชื่อมต่อไม่ได้'}
+}
+function listen(btn,from){
+  if(rec){rec.stop();return}
+  if(!SR){$('#status').textContent='เบราว์เซอร์นี้ไม่รองรับการพูด ให้ใช้ Chrome หรือ Safari หรือพิมพ์แทน';return}
+  speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance('')); // ปลดล็อกเสียงบน iOS
+  rec=new SR();rec.lang=L[from].code;
+  btn.classList.add('on');$('#status').textContent='กำลังฟัง… กดอีกครั้งเมื่อพูดจบ';
+  rec.onresult=e=>translate(e.results[0][0].transcript,from);
+  rec.onerror=e=>$('#status').textContent=e.error==='not-allowed'?'กรุณาอนุญาตให้ใช้ไมโครโฟน':'ไม่ได้ยินเสียง ลองอีกครั้ง';
+  rec.onend=()=>{btn.classList.remove('on');rec=null;if($('#status').textContent.startsWith('กำลังฟัง'))$('#status').textContent=''};
+  rec.start();
+}
+meMic.onclick=()=>listen(meMic,'th');
+themMic.onclick=()=>listen(themMic,other);
+document.querySelectorAll('[data-l]').forEach(b=>b.onclick=()=>setLang(b.dataset.l));
+$('#flip').onclick=e=>e.target.setAttribute('aria-pressed',$('#them').classList.toggle('flip'));
+$('#replay').onclick=speak;
+$('form').onsubmit=e=>{e.preventDefault();const t=$('#text').value.trim();if(t){translate(t,'th');$('#text').value=''}};
+setLang(other);
+</script>
+</body>
+</html>
